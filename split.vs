@@ -63,22 +63,16 @@ internal func parseFiveDigits(b: &[uint8]) -> Option<uint32> {
     Some(val)
 }
 
-internal func resolveCheckpointShards(path: &string) -> Result<Vec<string>> {
-    let meta = match metadataBlocking(path) {
-        Ok(m) => m
-        Err(e) => return Err(Error.fromIo(e))
-    }
+internal func resolveCheckpointShards(path: &string) raises Error -> Vec<string> {
+    let meta = metadataBlocking(path)?
     if meta.isDir() {
-        return resolveDirShards(path)
+        return resolveDirShards(path)?
     }
-    resolveFileShards(path)
+    resolveFileShards(path)?
 }
 
-internal func resolveDirShards(dirPath: &string) -> Result<Vec<string>> {
-    let entries = match readDirBlocking(dirPath) {
-        Ok(es) => es
-        Err(e) => return Err(Error.fromIo(e))
-    }
+internal func resolveDirShards(dirPath: &string) raises Error -> Vec<string> {
+    let entries = readDirBlocking(dirPath)?
     var ggufFiles: Vec<string> = Vec.new()
     var i: uint = 0
     while i < entries.len() {
@@ -89,28 +83,28 @@ internal func resolveDirShards(dirPath: &string) -> Result<Vec<string>> {
         i += 1
     }
     if ggufFiles.isEmpty() {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.InvalidSplit,
             format("directory `{dirPath}` contains no .gguf files"),
-        ))
+        )
     }
     // Sort filenames lexicographically for deterministic checks.
     sortStrings(ggufFiles.asMutSlice())
     if ggufFiles.len() == 1 {
         let full = Path.from(dirPath).join(ggufFiles[0].asStr())
-        return resolveFileShards(full.asStr())
+        return resolveFileShards(full.asStr())?
     }
     // Check if all `.gguf` files belong to a single split set.
     let firstSplit = match parseSplitFilename(ggufFiles[0].asStr()) {
         Some(s) => s
         None => {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.AmbiguousDirectory,
                 format(
                     "directory `{dirPath}` contains {} unrelated .gguf files; pass an explicit file path",
                     ggufFiles.len(),
                 ),
-            ))
+            )
         }
     }
     var j: uint = 1
@@ -118,30 +112,30 @@ internal func resolveDirShards(dirPath: &string) -> Result<Vec<string>> {
         match parseSplitFilename(ggufFiles[j].asStr()) {
             Some(s) => {
                 if s.prefix != firstSplit.prefix || s.count != firstSplit.count {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.AmbiguousDirectory,
                         format(
                             "directory `{dirPath}` contains multiple .gguf checkpoints; pass an explicit file path",
                         ),
-                    ))
+                    )
                 }
             }
             None => {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.AmbiguousDirectory,
                     format(
                         "directory `{dirPath}` contains multiple .gguf files; pass an explicit file path",
                     ),
-                ))
+                )
             }
         }
         j += 1
     }
     let firstPath = Path.from(dirPath).join(ggufFiles[0].asStr())
-    resolveFileShards(firstPath.asStr())
+    resolveFileShards(firstPath.asStr())?
 }
 
-internal func resolveFileShards(filePath: &string) -> Result<Vec<string>> {
+internal func resolveFileShards(filePath: &string) raises Error -> Vec<string> {
     let p = Path.from(filePath)
     let fileName = match p.fileName() {
         Some(f) => String.from(f)
@@ -152,7 +146,7 @@ internal func resolveFileShards(filePath: &string) -> Result<Vec<string>> {
             if split.count <= 1 {
                 var out: Vec<string> = Vec.withCapacity(1)
                 out.push(String.from(filePath))
-                return Ok(out)
+                return out
             }
             let parent = match p.parent() {
                 Some(dir) => Path.from(dir)
@@ -163,24 +157,21 @@ internal func resolveFileShards(filePath: &string) -> Result<Vec<string>> {
             while idx <= split.count {
                 let name = formatSplitFilename(split.prefix.asStr(), idx, split.count)
                 let shardPath = parent.join(name.asStr())
-                match metadataBlocking(shardPath.asStr()) {
-                    Ok(_) => {}
-                    Err(_) => {
-                        return Err(Error.new(
-                            ErrorKind.InvalidSplit,
-                            format("missing split shard {idx}/{} at `{}`", split.count, shardPath.asStr()),
-                        ))
-                    }
+                if metadataBlocking(shardPath.asStr()).isErr() {
+                    raise Error.new(
+                        ErrorKind.InvalidSplit,
+                        format("missing split shard {idx}/{} at `{}`", split.count, shardPath.asStr()),
+                    )
                 }
                 shards.push(shardPath.intoString())
                 idx += 1
             }
-            Ok(shards)
+            shards
         }
         None => {
             var out: Vec<string> = Vec.withCapacity(1)
             out.push(String.from(filePath))
-            Ok(out)
+            out
         }
     }
 }
@@ -211,13 +202,13 @@ public struct Checkpoint {
 implement Checkpoint {
     /// Opens a single `.gguf` file, any shard of a split GGUF checkpoint
     /// (`*-00001-of-0000N.gguf`), or a directory containing either.
-    public func openBlocking(path: &string) -> Result<Checkpoint> {
+    public func openBlocking(path: &string) raises Error -> Checkpoint {
         let opts = ParseOptions.new()
-        Checkpoint.openWithBlocking(path, &opts)
+        Checkpoint.openWithBlocking(path, &opts)?
     }
 
     /// Opens a single or split GGUF checkpoint with custom `ParseOptions`.
-    public func openWithBlocking(path: &string, opts: &ParseOptions) -> Result<Checkpoint> {
+    public func openWithBlocking(path: &string, opts: &ParseOptions) raises Error -> Checkpoint {
         let shardPaths = resolveCheckpointShards(path)?
         let expectedCount = shardPaths.len() as uint64
         var shards: Vec<MmapFile> = Vec.withCapacity(shardPaths.len())
@@ -230,37 +221,37 @@ implement Checkpoint {
             if expectedCount > 1 {
                 if let Some(sc) = shard.header().getU64("split.count") {
                     if sc != expectedCount {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.InvalidSplit,
                             format(
                                 "shard `{}` reports split.count={sc}, expected {expectedCount}",
                                 shardPaths[si],
                             ),
-                        ))
+                        )
                     }
                 }
                 if let Some(sn) = shard.header().getU64("split.no") {
                     if sn != (si as uint64) {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.InvalidSplit,
                             format(
                                 "shard `{}` reports split.no={sn}, expected {si}",
                                 shardPaths[si],
                             ),
-                        ))
+                        )
                     }
                 }
             } else {
                 // Single file that claims split.count > 1 without split filename
                 if let Some(sc) = shard.header().getU64("split.count") {
                     if sc > 1 {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.InvalidSplit,
                             format(
                                 "`{}` declares split.count={sc}, but filename does not match `*-00001-of-NNNNN.gguf`",
                                 shardPaths[si],
                             ),
-                        ))
+                        )
                     }
                 }
             }
@@ -270,10 +261,10 @@ implement Checkpoint {
             while ni < names.len() {
                 let tname = &names[ni]
                 if tensorShard.containsKey(tname.asStr()) {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.DuplicateTensor,
                         format("duplicate tensor `{tname}` across split shards"),
-                    ))
+                    )
                 }
                 tensorShard.insert(tname.clone(), si)
                 allNames.push(tname.clone())
@@ -287,22 +278,22 @@ implement Checkpoint {
         if expectedCount > 1 {
             if let Some(expectedTensors) = shards[0].header().getI64("split.tensors.count") {
                 if expectedTensors >= 0 && (allNames.len() as int64) != expectedTensors {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.InvalidSplit,
                         format(
                             "split checkpoint has {} tensors across {expectedCount} shards, but split.tensors.count={expectedTensors}",
                             allNames.len(),
                         ),
-                    ))
+                    )
                 }
             }
         }
 
-        Ok(Checkpoint {
+        Checkpoint {
             shards,
             tensorShard,
             allNames,
-        })
+        }
     }
 
     /// Primary header (from shard 0, which holds the model's full KV metadata).
@@ -351,12 +342,12 @@ implement Checkpoint {
     }
 
     /// Borrows a zero-copy `TensorView` from whichever shard owns `name`.
-    public func tensor<a>(&a self, name: &string) -> Result<TensorView<a>> {
+    public func tensor<a>(&a self, name: &string) raises Error -> TensorView<a> {
         let idx = match self.tensorShard.get(name) {
             Some(i) => *i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
+            None => raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found"))
         }
-        self.shards[idx].tensor(name)
+        self.shards[idx].tensor(name)?
     }
 
     /// Borrows all `(name, TensorView)` pairs across every shard.

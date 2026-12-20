@@ -16,19 +16,16 @@ public struct LazyFile {
 implement LazyFile {
     /// Opens `path`, reads and validates the header, and keeps the file handle
     /// ready for on-demand tensor reads.
-    public func openBlocking(path: &string) -> Result<LazyFile> {
+    public func openBlocking(path: &string) raises Error -> LazyFile {
         let opts = ParseOptions.new()
-        LazyFile.openWithBlocking(path, &opts)
+        LazyFile.openWithBlocking(path, &opts)?
     }
 
     /// Opens `path` with custom `ParseOptions`.
-    public func openWithBlocking(path: &string, opts: &ParseOptions) -> Result<LazyFile> {
+    public func openWithBlocking(path: &string, opts: &ParseOptions) raises Error -> LazyFile {
         let header = readFileHeaderWithBlocking(path, opts)?
-        let file = match File.openBlocking(path) {
-            Ok(f) => f
-            Err(e) => return Err(Error.fromIo(e))
-        }
-        Ok(LazyFile { file, header })
+        let file = File.openBlocking(path)?
+        LazyFile { file, header }
     }
 
     public func header(&self) -> &Header { &self.header }
@@ -39,51 +36,42 @@ implement LazyFile {
     public func isEmpty(&self) -> bool { self.header.isEmpty() }
 
     /// Reads the raw bytes of tensor `name` into a newly allocated `Vec<uint8>`.
-    public func readTensorBlocking(&mut self, name: &string) -> Result<Vec<uint8>> {
+    public func readTensorBlocking(&mut self, name: &string) raises Error -> Vec<uint8> {
         let nbytes = match self.header.info(name) {
             Some(i) => i.nbytes() as uint
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
+            None => raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found"))
         }
         var out = vec[0 as uint8; nbytes]
         self.readTensorIntoBlocking(name, out.asMutSlice())?
-        Ok(out)
+        out
     }
 
     /// Reads the raw bytes of tensor `name` into caller-provided `dst` (which
     /// must match `info.nbytes()`).
-    public func readTensorIntoBlocking(&mut self, name: &string, dst: &mut [uint8]) -> Result<()> {
-        let info = match self.header.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func readTensorIntoBlocking(&mut self, name: &string, dst: &mut [uint8]) raises Error {
+        let Some(info) = self.header.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let expected = info.nbytes() as uint
         if dst.len() != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDimensions,
                 format("destination buffer has {} bytes, but tensor `{name}` requires {expected} bytes", dst.len()),
-            ))
+            )
         }
         if expected == 0 {
-            return Ok(())
+            return
         }
         let absOffset = self.header.dataStart() + info.offset()
-        match self.file.seekBlocking(SeekFrom.Start(absOffset)) {
-            Ok(_) => {}
-            Err(e) => return Err(Error.fromIo(e))
-        }
+        let _ = self.file.seekBlocking(SeekFrom.Start(absOffset))?
         var filled: uint = 0
         while filled < expected {
-            match self.file.readBlocking(&mut dst[filled..]) {
-                Ok(0) => {
-                    return Err(Error.new(
-                        ErrorKind.UnexpectedEof,
-                        format("unexpected EOF reading tensor `{name}` after {filled}/{expected} bytes"),
-                    ))
-                }
-                Ok(n) => { filled += n }
-                Err(e) => return Err(Error.fromIo(e))
+            let n = self.file.readBlocking(&mut dst[filled..])?
+            if n == 0 {
+                raise Error.new(
+                    ErrorKind.UnexpectedEof,
+                    format("unexpected EOF reading tensor `{name}` after {filled}/{expected} bytes"),
+                )
             }
+            filled += n
         }
-        Ok(())
     }
 }

@@ -11,10 +11,10 @@ public struct TensorView<a> {
 
 implement<a> TensorView<a> {
     /// Creates a validated `TensorView` from GGML innermost-first dimensions `[ne0, ne1, ...]`.
-    public func new(ggmlType: GgmlType, ggmlDims: &[uint64], data: &a [uint8]) -> Result<TensorView<a>> {
+    public func new(ggmlType: GgmlType, ggmlDims: &[uint64], data: &a [uint8]) raises Error -> TensorView<a> {
         let expected = ggmlType.nbytes(ggmlDims)?
         if (data.len() as uint64) != expected {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDimensions,
                 format(
                     "tensor data length {} does not match {} {:?} (expected {expected} bytes)",
@@ -22,7 +22,7 @@ implement<a> TensorView<a> {
                     ggmlType.asStr(),
                     ggmlDims,
                 ),
-            ))
+            )
         }
         var dims: Vec<uint64> = Vec.withCapacity(ggmlDims.len())
         var i: uint = 0
@@ -30,19 +30,19 @@ implement<a> TensorView<a> {
             dims.push(ggmlDims[i])
             i += 1
         }
-        Ok(TensorView { ggmlType, ggmlDims: dims, data })
+        TensorView { ggmlType, ggmlDims: dims, data }
     }
 
     /// Creates a validated `TensorView` from row-major dimensions `[..., rows, cols]`,
     /// reversing them into GGML innermost-first order `[cols, rows, ...]`.
-    public func fromRowMajor(ggmlType: GgmlType, shape: &[uint], data: &a [uint8]) -> Result<TensorView<a>> {
+    public func fromRowMajor(ggmlType: GgmlType, shape: &[uint], data: &a [uint8]) raises Error -> TensorView<a> {
         var dims: Vec<uint64> = Vec.withCapacity(shape.len())
         var i = shape.len()
         while i > 0 {
             i -= 1
             dims.push(shape[i] as uint64)
         }
-        TensorView.new(ggmlType, dims.asSlice(), data)
+        TensorView.new(ggmlType, dims.asSlice(), data)?
     }
 
     internal func fromValidated(ggmlType: GgmlType, ggmlDims: Vec<uint64>, data: &a [uint8]) -> TensorView<a> {

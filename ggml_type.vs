@@ -51,49 +51,49 @@ public enum GgmlType {
 
 implement GgmlType {
     /// Decodes a wire `uint32` GGML type ID.
-    public func fromU32(id: uint32) -> Result<GgmlType> {
+    public func fromU32(id: uint32) raises Error -> GgmlType {
         match id {
-            0 => Ok(GgmlType.F32)
-            1 => Ok(GgmlType.F16)
-            2 => Ok(GgmlType.Q4_0)
-            3 => Ok(GgmlType.Q4_1)
-            6 => Ok(GgmlType.Q5_0)
-            7 => Ok(GgmlType.Q5_1)
-            8 => Ok(GgmlType.Q8_0)
-            9 => Ok(GgmlType.Q8_1)
-            10 => Ok(GgmlType.Q2_K)
-            11 => Ok(GgmlType.Q3_K)
-            12 => Ok(GgmlType.Q4_K)
-            13 => Ok(GgmlType.Q5_K)
-            14 => Ok(GgmlType.Q6_K)
-            15 => Ok(GgmlType.Q8_K)
-            16 => Ok(GgmlType.IQ2_XXS)
-            17 => Ok(GgmlType.IQ2_XS)
-            18 => Ok(GgmlType.IQ3_XXS)
-            19 => Ok(GgmlType.IQ1_S)
-            20 => Ok(GgmlType.IQ4_NL)
-            21 => Ok(GgmlType.IQ3_S)
-            22 => Ok(GgmlType.IQ2_S)
-            23 => Ok(GgmlType.IQ4_XS)
-            24 => Ok(GgmlType.I8)
-            25 => Ok(GgmlType.I16)
-            26 => Ok(GgmlType.I32)
-            27 => Ok(GgmlType.I64)
-            28 => Ok(GgmlType.F64)
-            29 => Ok(GgmlType.IQ1_M)
-            30 => Ok(GgmlType.BF16)
-            34 => Ok(GgmlType.TQ1_0)
-            35 => Ok(GgmlType.TQ2_0)
-            39 => Ok(GgmlType.MXFP4)
-            40 => Ok(GgmlType.NVFP4)
-            41 => Ok(GgmlType.Q1_0)
-            42 => Ok(GgmlType.Q2_0)
-            43 => Ok(GgmlType.F8_E4M3)
-            143 => Ok(GgmlType.PTQ1_0)
-            _ => Err(Error.new(
+            0 => GgmlType.F32
+            1 => GgmlType.F16
+            2 => GgmlType.Q4_0
+            3 => GgmlType.Q4_1
+            6 => GgmlType.Q5_0
+            7 => GgmlType.Q5_1
+            8 => GgmlType.Q8_0
+            9 => GgmlType.Q8_1
+            10 => GgmlType.Q2_K
+            11 => GgmlType.Q3_K
+            12 => GgmlType.Q4_K
+            13 => GgmlType.Q5_K
+            14 => GgmlType.Q6_K
+            15 => GgmlType.Q8_K
+            16 => GgmlType.IQ2_XXS
+            17 => GgmlType.IQ2_XS
+            18 => GgmlType.IQ3_XXS
+            19 => GgmlType.IQ1_S
+            20 => GgmlType.IQ4_NL
+            21 => GgmlType.IQ3_S
+            22 => GgmlType.IQ2_S
+            23 => GgmlType.IQ4_XS
+            24 => GgmlType.I8
+            25 => GgmlType.I16
+            26 => GgmlType.I32
+            27 => GgmlType.I64
+            28 => GgmlType.F64
+            29 => GgmlType.IQ1_M
+            30 => GgmlType.BF16
+            34 => GgmlType.TQ1_0
+            35 => GgmlType.TQ2_0
+            39 => GgmlType.MXFP4
+            40 => GgmlType.NVFP4
+            41 => GgmlType.Q1_0
+            42 => GgmlType.Q2_0
+            43 => GgmlType.F8_E4M3
+            143 => GgmlType.PTQ1_0
+            _ => raise Error.new(
                 ErrorKind.UnsupportedType,
                 format("unsupported GGML tensor type id {id}"),
-            ))
+            )
         }
     }
 
@@ -240,20 +240,20 @@ implement GgmlType {
     ///
     /// Validates `dims.len() <= MAX_DIMS`, every `dim <= int64.MAX`, block-size
     /// divisibility of `ne0`, and overflow-safe multiplication.
-    public func nbytes(&self, ggmlDims: &[uint64]) -> Result<uint64> {
+    public func nbytes(&self, ggmlDims: &[uint64]) raises Error -> uint64 {
         if ggmlDims.len() > MAX_DIMS {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDimensions,
                 format("tensor has {} dimensions (maximum is {MAX_DIMS})", ggmlDims.len()),
-            ))
+            )
         }
         var i: uint = 0
         while i < ggmlDims.len() {
             if ggmlDims[i] > MAX_DIM_SIZE {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.InvalidDimensions,
                     format("dimension {} exceeds int64.MAX", ggmlDims[i]),
-                ))
+                )
             }
             i += 1
         }
@@ -261,22 +261,22 @@ implement GgmlType {
         let ts = self.typeSize()
         if ggmlDims.len() == 0 {
             if bs != 1 {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.InvalidDimensions,
                     format("0-D scalar tensor cannot use quantized type {}", self.asStr()),
-                ))
+                )
             }
-            return Ok(ts)
+            return ts
         }
         let ne0 = ggmlDims[0]
         if ne0 % bs != 0 {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDimensions,
                 format(
                     "innermost dimension {ne0} is not divisible by {} block size {bs}",
                     self.asStr(),
                 ),
-            ))
+            )
         }
         var rows: uint64 = 1
         var d: uint = 1
@@ -286,23 +286,23 @@ implement GgmlType {
         }
         let blocksPerRow = ne0 / bs
         let rowBytes = checkedMulU64(blocksPerRow, ts)?
-        checkedMulU64(rowBytes, rows)
+        checkedMulU64(rowBytes, rows)?
     }
 }
 
-internal func checkedMulU64(a: uint64, b: uint64) -> Result<uint64> {
+internal func checkedMulU64(a: uint64, b: uint64) raises Error -> uint64 {
     if a == 0 || b == 0 {
-        return Ok(0)
+        return 0
     }
     if a > (uint64.MAX / b) {
-        return Err(Error.new(ErrorKind.IntegerOverflow, format("uint64 overflow: {a} * {b}")))
+        raise Error.new(ErrorKind.IntegerOverflow, format("uint64 overflow: {a} * {b}"))
     }
-    Ok(a * b)
+    a * b
 }
 
-internal func checkedAddU64(a: uint64, b: uint64) -> Result<uint64> {
+internal func checkedAddU64(a: uint64, b: uint64) raises Error -> uint64 {
     if a > (uint64.MAX - b) {
-        return Err(Error.new(ErrorKind.IntegerOverflow, format("uint64 overflow: {a} + {b}")))
+        raise Error.new(ErrorKind.IntegerOverflow, format("uint64 overflow: {a} + {b}"))
     }
-    Ok(a + b)
+    a + b
 }

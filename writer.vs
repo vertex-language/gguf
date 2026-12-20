@@ -132,39 +132,38 @@ implement<a> WriterBuilder<a> {
     }
 
     /// Registers a tensor to be written. Rejects empty or duplicate names.
-    public func addTensor(&mut self, name: &string, view: &TensorView<a>) -> Result<()> {
+    public func addTensor(&mut self, name: &string, view: &TensorView<a>) raises Error {
         if name.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidDimensions, String.from("tensor name cannot be empty")))
+            raise Error.new(ErrorKind.InvalidDimensions, String.from("tensor name cannot be empty"))
         }
         if self.tensorNames.containsKey(name) {
-            return Err(Error.new(ErrorKind.DuplicateTensor, format("duplicate tensor `{name}`")))
+            raise Error.new(ErrorKind.DuplicateTensor, format("duplicate tensor `{name}`"))
         }
         self.tensorNames.insert(String.from(name), true)
         self.tensors.push(PendingTensor {
             name: String.from(name),
             view: view.clone(),
         })
-        Ok(())
     }
 
     /// Serializes the GGUF v3 file into an in-memory `Vec<uint8>`.
-    public func toBytes(&self) -> Result<Vec<uint8>> {
+    public func toBytes(&self) raises Error -> Vec<uint8> {
         var out: Vec<uint8> = Vec.new()
         let kvs = self.effectiveKvs()?
         writeGgufToVec(&kvs, self.tensors.asSlice(), self.alignment, &mut out)?
-        Ok(out)
+        out
     }
 
     /// Streams the GGUF v3 file directly into any `BlockingWriter`.
-    public func writeToWriterBlocking<W: BlockingWriter>(&self, writer: &mut W) -> Result<()> {
+    public func writeToWriterBlocking<W: BlockingWriter>(&self, writer: &mut W) raises Error {
         let kvs = self.effectiveKvs()?
-        writeGgufToWriter(&kvs, self.tensors.asSlice(), self.alignment, writer)
+        writeGgufToWriter(&kvs, self.tensors.asSlice(), self.alignment, writer)?
     }
 
     /// Atomically writes the GGUF v3 file to `path` (via temp file + rename).
-    public func writeToFileBlocking(&self, path: &string) -> Result<()> {
+    public func writeToFileBlocking(&self, path: &string) raises Error {
         let kvs = self.effectiveKvs()?
-        writeGgufFileAtomic(path, &kvs, self.tensors.asSlice(), self.alignment)
+        writeGgufFileAtomic(path, &kvs, self.tensors.asSlice(), self.alignment)?
     }
 
     /// Splits the tensors across `<prefix>-00001-of-0000N.gguf` files in `dir`,
@@ -175,18 +174,15 @@ implement<a> WriterBuilder<a> {
         dir: &string,
         prefix: &string,
         opts: &SplitOptions,
-    ) -> Result<Vec<string>> {
+    ) raises Error -> Vec<string> {
         if opts.maxShardSize == 0 {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidSplit,
                 String.from("maxShardSize must be greater than zero"),
-            ))
+            )
         }
         validateWriteAlignment(self.alignment)?
-        match createDirAllBlocking(dir) {
-            Ok(()) => {}
-            Err(e) => return Err(Error.fromIo(e))
-        }
+        createDirAllBlocking(dir)?
 
         // Partition tensors into shards respecting maxShardSize (always >= 1 tensor per shard if non-empty).
         var groups: Vec<Vec<uint>> = Vec.new()
@@ -250,10 +246,10 @@ implement<a> WriterBuilder<a> {
             written.push(fullPath)
             s += 1
         }
-        Ok(written)
+        written
     }
 
-    internal func effectiveKvs(&self) -> Result<Vec<(string, MetaValue)>> {
+    internal func effectiveKvs(&self) raises Error -> Vec<(string, MetaValue)> {
         validateWriteAlignment(self.alignment)?
         var out: Vec<(string, MetaValue)> = Vec.withCapacity(self.kvOrder.len() + 1)
         var hasAlign = false
@@ -261,15 +257,15 @@ implement<a> WriterBuilder<a> {
         while i < self.kvOrder.len() {
             let k = &self.kvOrder[i]
             if k.isEmpty() || (k.len() as uint64) > MAX_KEY_BYTES {
-                return Err(Error.new(ErrorKind.LimitExceeded, format("invalid metadata key `{k}`")))
+                raise Error.new(ErrorKind.LimitExceeded, format("invalid metadata key `{k}`"))
             }
             let v = self.kvMap.get(k.asStr()).unwrap()
             match v {
                 MetaValue.SkippedArray { elemType: _, len: _ } => {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.UnsupportedValueType,
                         format("cannot serialize SkippedArray for key `{k}`"),
-                    ))
+                    )
                 }
                 _ => {}
             }
@@ -277,17 +273,17 @@ implement<a> WriterBuilder<a> {
                 match *v {
                     MetaValue.Uint32(a) => {
                         if a != self.alignment {
-                            return Err(Error.new(
+                            raise Error.new(
                                 ErrorKind.InvalidAlignment,
                                 format("general.alignment={a} does not match builder alignment {}", self.alignment),
-                            ))
+                            )
                         }
                     }
                     _ => {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.InvalidAlignment,
                             String.from("general.alignment must be a uint32"),
-                        ))
+                        )
                     }
                 }
                 hasAlign = true
@@ -298,18 +294,17 @@ implement<a> WriterBuilder<a> {
         if !hasAlign && self.alignment != DEFAULT_ALIGNMENT {
             out.push((String.from("general.alignment"), MetaValue.Uint32(self.alignment)))
         }
-        Ok(out)
+        out
     }
 }
 
-internal func validateWriteAlignment(alignment: uint32) -> Result<()> {
+internal func validateWriteAlignment(alignment: uint32) raises Error {
     if alignment < 8 || (alignment & (alignment - 1)) != 0 {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.InvalidAlignment,
             format("write alignment {alignment} must be a power of two >= 8"),
-        ))
+        )
     }
-    Ok(())
 }
 
 internal func writeGgufFileAtomic<a>(
@@ -317,34 +312,18 @@ internal func writeGgufFileAtomic<a>(
     kvs: &[(string, MetaValue)],
     tensors: &[PendingTensor<a>],
     alignment: uint32,
-) -> Result<()> {
+) raises Error {
     let pid = process.id()
     let tmpPath = format("{path}.tmp.{pid}")
-    let file = match OpenOptions.new().write(true).create(true).truncate(true).openBlocking(tmpPath.asStr()) {
-        Ok(f) => f
-        Err(e) => return Err(Error.fromIo(e))
-    }
+    let file = OpenOptions.new().write(true).create(true).truncate(true).openBlocking(tmpPath.asStr())?
     var buf = BufWriter.new(file)
-    match writeGgufToWriter(kvs, tensors, alignment, &mut buf) {
-        Ok(()) => {}
-        Err(e) => {
-            let _ = removeFileBlocking(tmpPath.asStr())
-            return Err(e)
-        }
-    }
-    match buf.flushBlocking() {
-        Ok(()) => {}
-        Err(e) => {
-            let _ = removeFileBlocking(tmpPath.asStr())
-            return Err(Error.fromIo(e))
-        }
-    }
-    match renameBlocking(tmpPath.asStr(), path) {
-        Ok(()) => Ok(())
-        Err(e) => {
-            let _ = removeFileBlocking(tmpPath.asStr())
-            Err(Error.fromIo(e))
-        }
+    try raises Error {
+        writeGgufToWriter(kvs, tensors, alignment, &mut buf)?
+        buf.flushBlocking()?
+        renameBlocking(tmpPath.asStr(), path)?
+    } except e {
+        let _ = removeFileBlocking(tmpPath.asStr())
+        raise e
     }
 }
 
@@ -353,7 +332,7 @@ internal func encodeHeaderBytes<a>(
     tensors: &[PendingTensor<a>],
     alignment: uint32,
     out: &mut Vec<uint8>,
-) -> Result<Vec<uint64>> {
+) raises Error -> Vec<uint64> {
     // Magic "GGUF"
     out.push(0x47)
     out.push(0x47)
@@ -411,7 +390,7 @@ internal func encodeHeaderBytes<a>(
         out.push(0)
         pad -= 1
     }
-    Ok(offsets)
+    offsets
 }
 
 internal func writeGgufToVec<a>(
@@ -419,7 +398,7 @@ internal func writeGgufToVec<a>(
     tensors: &[PendingTensor<a>],
     alignment: uint32,
     out: &mut Vec<uint8>,
-) -> Result<()> {
+) raises Error {
     let offsets = encodeHeaderBytes(kvs, tensors, alignment, out)?
     let dataStart = out.len() as uint64
     var i: uint = 0
@@ -436,7 +415,6 @@ internal func writeGgufToVec<a>(
         }
         i += 1
     }
-    Ok(())
 }
 
 internal func writeGgufToWriter<a, W: BlockingWriter>(
@@ -444,10 +422,10 @@ internal func writeGgufToWriter<a, W: BlockingWriter>(
     tensors: &[PendingTensor<a>],
     alignment: uint32,
     writer: &mut W,
-) -> Result<()> {
+) raises Error {
     var headerBytes: Vec<uint8> = Vec.new()
     let offsets = encodeHeaderBytes(kvs, tensors, alignment, &mut headerBytes)?
-    writeAllBlocking(writer, headerBytes.asSlice())?
+    writer.writeAllBlocking(headerBytes.asSlice())?
 
     let zeros: [uint8; 64] = [0; 64]
     var writtenData: uint64 = 0
@@ -457,30 +435,15 @@ internal func writeGgufToWriter<a, W: BlockingWriter>(
         var pad = target - writtenData
         while pad > 0 {
             let chunk: uint = if pad > 64 { 64 } else { pad as uint }
-            writeAllBlocking(writer, &zeros[..chunk])?
+            writer.writeAllBlocking(&zeros[..chunk])?
             pad -= chunk as uint64
             writtenData += chunk as uint64
         }
         let data = tensors[i].view.data()
-        writeAllBlocking(writer, data)?
+        writer.writeAllBlocking(data)?
         writtenData += data.len() as uint64
         i += 1
     }
-    Ok(())
-}
-
-internal func writeAllBlocking<W: BlockingWriter>(writer: &mut W, bytes: &[uint8]) -> Result<()> {
-    var offset: uint = 0
-    while offset < bytes.len() {
-        match writer.writeBlocking(&bytes[offset..]) {
-            Ok(0) => {
-                return Err(Error.new(ErrorKind.Io, String.from("write returned 0 bytes")))
-            }
-            Ok(n) => { offset += n }
-            Err(e) => return Err(Error.fromIo(e))
-        }
-    }
-    Ok(())
 }
 
 internal func pushBytes(out: &mut Vec<uint8>, src: &[uint8]) {
@@ -537,7 +500,7 @@ internal func pushGgufString(out: &mut Vec<uint8>, s: &string) {
     pushBytes(out, b)
 }
 
-internal func pushMetaArray(out: &mut Vec<uint8>, arr: &MetaArray) -> Result<()> {
+internal func pushMetaArray(out: &mut Vec<uint8>, arr: &MetaArray) raises Error {
     pushU32(out, arr.elemType().toU32())
     pushU64(out, arr.len() as uint64)
     match arr {
@@ -591,10 +554,9 @@ internal func pushMetaArray(out: &mut Vec<uint8>, arr: &MetaArray) -> Result<()>
             while i < v.len() { pushMetaArray(out, &v[i])?; i += 1 }
         }
     }
-    Ok(())
 }
 
-internal func pushMetaValue(out: &mut Vec<uint8>, val: &MetaValue) -> Result<()> {
+internal func pushMetaValue(out: &mut Vec<uint8>, val: &MetaValue) raises Error {
     match val {
         MetaValue.Uint8(v) => out.push(*v)
         MetaValue.Int8(v) => out.push(*v as uint8)
@@ -610,8 +572,7 @@ internal func pushMetaValue(out: &mut Vec<uint8>, val: &MetaValue) -> Result<()>
         MetaValue.Int64(v) => pushI64(out, *v)
         MetaValue.Float64(v) => pushF64(out, *v)
         MetaValue.SkippedArray { elemType: _, len: _ } => {
-            return Err(Error.new(ErrorKind.UnsupportedValueType, String.from("cannot serialize SkippedArray")))
+            raise Error.new(ErrorKind.UnsupportedValueType, String.from("cannot serialize SkippedArray"))
         }
     }
-    Ok(())
 }

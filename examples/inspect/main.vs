@@ -15,7 +15,7 @@ import { Checkpoint } from "gguf"
 import { LazyFile } from "gguf"
 
 @cfg(feature = "mmap")
-func inspect(path: &string) -> gguf.Result<()> {
+func inspect(path: &string) raises gguf.Error {
     let opts = ParseOptions.new().withSkipLargeArrays(true)
     let ckpt = Checkpoint.openWithBlocking(path, &opts)?
     let h = ckpt.header()
@@ -45,11 +45,10 @@ func inspect(path: &string) -> gguf.Result<()> {
         )
         i += 1
     }
-    Ok(())
 }
 
 @cfg(not(feature = "mmap"))
-func inspect(path: &string) -> gguf.Result<()> {
+func inspect(path: &string) raises gguf.Error {
     let opts = ParseOptions.new().withSkipLargeArrays(true)
     let file = LazyFile.openWithBlocking(path, &opts)?
     let h = file.header()
@@ -70,7 +69,6 @@ func inspect(path: &string) -> gguf.Result<()> {
         )
         i += 1
     }
-    Ok(())
 }
 
 func main() {
@@ -79,8 +77,5 @@ func main() {
         eprintln("usage: vertex run ./examples/inspect -- <model.gguf>")
         return
     }
-    match inspect(args[1].asStr()) {
-        Ok(()) => {}
-        Err(e) => eprintln("error: {e}")
-    }
+    try { inspect(args[1].asStr())? } except e { eprintln("error: {e}") }
 }

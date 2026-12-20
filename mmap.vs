@@ -18,19 +18,16 @@ public struct MmapFile {
 @cfg(feature = "mmap")
 implement MmapFile {
     /// Opens and memory-maps `path`, validating the header and all tensor offsets.
-    public func openBlocking(path: &string) -> Result<MmapFile> {
+    public func openBlocking(path: &string) raises Error -> MmapFile {
         let opts = ParseOptions.new()
-        MmapFile.openWithBlocking(path, &opts)
+        MmapFile.openWithBlocking(path, &opts)?
     }
 
     /// Opens and memory-maps `path` with custom `ParseOptions`.
-    public func openWithBlocking(path: &string, opts: &ParseOptions) -> Result<MmapFile> {
-        let mmap = match Mmap.openPathBlocking(path) {
-            Ok(m) => m
-            Err(e) => return Err(Error.fromIo(e))
-        }
+    public func openWithBlocking(path: &string, opts: &ParseOptions) raises Error -> MmapFile {
+        let mmap = Mmap.openPathBlocking(path)?
         let header = readHeaderWith(mmap.asBytes(), opts)?
-        Ok(MmapFile { mmap, header })
+        MmapFile { mmap, header }
     }
 
     public func header(&self) -> &Header { &self.header }
@@ -41,15 +38,12 @@ implement MmapFile {
     public func isEmpty(&self) -> bool { self.header.isEmpty() }
 
     /// Borrows a zero-copy `TensorView` pointing directly into the mapped pages.
-    public func tensor<a>(&a self, name: &string) -> Result<TensorView<a>> {
-        let info = match self.header.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func tensor<a>(&a self, name: &string) raises Error -> TensorView<a> {
+        let Some(info) = self.header.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let all = self.mmap.asBytes()
         let start = (self.header.dataStart() + info.offset()) as uint
         let end = start + (info.nbytes() as uint)
-        Ok(TensorView.fromValidated(info.ggmlType(), info.ggmlDims().toVec(), &all[start..end]))
+        TensorView.fromValidated(info.ggmlType(), info.ggmlDims().toVec(), &all[start..end])
     }
 
     /// Borrows all `(name, TensorView)` pairs in directory order.

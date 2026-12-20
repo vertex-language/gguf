@@ -20,25 +20,25 @@ public enum ValueType {
 }
 
 implement ValueType {
-    public func fromU32(id: uint32) -> Result<ValueType> {
+    public func fromU32(id: uint32) raises Error -> ValueType {
         match id {
-            0 => Ok(ValueType.Uint8)
-            1 => Ok(ValueType.Int8)
-            2 => Ok(ValueType.Uint16)
-            3 => Ok(ValueType.Int16)
-            4 => Ok(ValueType.Uint32)
-            5 => Ok(ValueType.Int32)
-            6 => Ok(ValueType.Float32)
-            7 => Ok(ValueType.Bool)
-            8 => Ok(ValueType.String)
-            9 => Ok(ValueType.Array)
-            10 => Ok(ValueType.Uint64)
-            11 => Ok(ValueType.Int64)
-            12 => Ok(ValueType.Float64)
-            _ => Err(Error.new(
+            0 => ValueType.Uint8
+            1 => ValueType.Int8
+            2 => ValueType.Uint16
+            3 => ValueType.Int16
+            4 => ValueType.Uint32
+            5 => ValueType.Int32
+            6 => ValueType.Float32
+            7 => ValueType.Bool
+            8 => ValueType.String
+            9 => ValueType.Array
+            10 => ValueType.Uint64
+            11 => ValueType.Int64
+            12 => ValueType.Float64
+            _ => raise Error.new(
                 ErrorKind.UnsupportedValueType,
                 format("unsupported GGUF metadata value type id {id}"),
-            ))
+            )
         }
     }
 

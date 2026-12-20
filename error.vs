@@ -1,7 +1,7 @@
 /// Error types for the `gguf` package.
 package gguf
 
-import { Display, Formatter, Result as FmtResult } from "fmt"
+import { Display, Formatter, Error as FmtError } from "fmt"
 import { Error as IoError } from "io"
 import { Result as StdResult } from "result"
 
@@ -59,9 +59,13 @@ implement Error {
     }
 }
 
+implement From<IoError> for Error {
+    func from(err: IoError) -> Error { Error.fromIo(err) }
+}
+
 implement Display for Error {
-    func fmt(&self, f: &mut Formatter) -> FmtResult {
-        f.writeStr(self.message.asStr())
+    func fmt(&self, f: &mut Formatter) raises FmtError {
+        f.writeStr(self.message.asStr())?
     }
 }
 

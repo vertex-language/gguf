@@ -5,38 +5,32 @@ import { File } from "fs"
 import { BufReader } from "io"
 
 /// Parses and validates only the GGUF header from an in-memory byte slice.
-public func readHeader(bytes: &[uint8]) -> Result<Header> {
+public func readHeader(bytes: &[uint8]) raises Error -> Header {
     let opts = ParseOptions.new()
-    readHeaderWith(bytes, &opts)
+    readHeaderWith(bytes, &opts)?
 }
 
 /// Parses and validates only the GGUF header from `bytes` using custom `ParseOptions`.
-public func readHeaderWith(bytes: &[uint8], opts: &ParseOptions) -> Result<Header> {
+public func readHeaderWith(bytes: &[uint8], opts: &ParseOptions) raises Error -> Header {
     var src = SliceSource.new(bytes)
-    parseHeaderFromSource(&mut src, opts)
+    parseHeaderFromSource(&mut src, opts)?
 }
 
 /// Reads and validates only the header of a `.gguf` file on disk without
 /// mapping or loading tensor payloads.
-public func readFileHeaderBlocking(path: &string) -> Result<Header> {
+public func readFileHeaderBlocking(path: &string) raises Error -> Header {
     let opts = ParseOptions.new()
-    readFileHeaderWithBlocking(path, &opts)
+    readFileHeaderWithBlocking(path, &opts)?
 }
 
 /// Reads and validates only the header of a `.gguf` file on disk with custom `ParseOptions`.
-public func readFileHeaderWithBlocking(path: &string, opts: &ParseOptions) -> Result<Header> {
-    let file = match File.openBlocking(path) {
-        Ok(f) => f
-        Err(e) => return Err(Error.fromIo(e))
-    }
-    let meta = match file.metadataBlocking() {
-        Ok(m) => m
-        Err(e) => return Err(Error.fromIo(e))
-    }
+public func readFileHeaderWithBlocking(path: &string, opts: &ParseOptions) raises Error -> Header {
+    let file = File.openBlocking(path)?
+    let meta = file.metadataBlocking()?
     let total = meta.len()
     let buffered = BufReader.new(file)
     var src = ReaderSource.new(buffered, total)
-    parseHeaderFromSource(&mut src, opts)
+    parseHeaderFromSource(&mut src, opts)?
 }
 
 /// Zero-copy GGUF reader over a borrowed byte slice `&a [uint8]`.
@@ -48,19 +42,19 @@ public struct Gguf<a> {
 
 implement<a> Gguf<a> {
     /// Parses and validates a `.gguf` byte buffer with zero tensor copying.
-    public func deserialize(bytes: &a [uint8]) -> Result<Gguf<a>> {
+    public func deserialize(bytes: &a [uint8]) raises Error -> Gguf<a> {
         let opts = ParseOptions.new()
-        Gguf.deserializeWith(bytes, &opts)
+        Gguf.deserializeWith(bytes, &opts)?
     }
 
     /// Parses and validates a `.gguf` byte buffer with custom `ParseOptions`.
-    public func deserializeWith(bytes: &a [uint8], opts: &ParseOptions) -> Result<Gguf<a>> {
+    public func deserializeWith(bytes: &a [uint8], opts: &ParseOptions) raises Error -> Gguf<a> {
         let header = readHeaderWith(bytes, opts)?
         let dataStart = header.dataStart() as uint
-        Ok(Gguf {
+        Gguf {
             header,
             data: &bytes[dataStart..],
-        })
+        }
     }
 
     public func header(&self) -> &Header { &self.header }
@@ -71,14 +65,11 @@ implement<a> Gguf<a> {
     public func isEmpty(&self) -> bool { self.header.isEmpty() }
 
     /// Borrows a zero-copy `TensorView` pointing directly into the backing slice.
-    public func tensor(&self, name: &string) -> Result<TensorView<a>> {
-        let info = match self.header.info(name) {
-            Some(i) => i
-            None => return Err(Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")))
-        }
+    public func tensor(&self, name: &string) raises Error -> TensorView<a> {
+        let Some(info) = self.header.info(name) else { raise Error.new(ErrorKind.TensorNotFound, format("tensor `{name}` not found")) }
         let start = info.offset() as uint
         let end = start + (info.nbytes() as uint)
-        Ok(TensorView.fromValidated(info.ggmlType(), info.ggmlDims().toVec(), &self.data[start..end]))
+        TensorView.fromValidated(info.ggmlType(), info.ggmlDims().toVec(), &self.data[start..end])
     }
 
     /// Borrows all `(name, TensorView)` pairs in directory order.

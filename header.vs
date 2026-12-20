@@ -297,20 +297,20 @@ implement Header {
 }
 
 /// Aligns `offset` upward to the next multiple of `alignment` (which must be > 0).
-public func alignUp(offset: uint64, alignment: uint64) -> Result<uint64> {
+public func alignUp(offset: uint64, alignment: uint64) raises Error -> uint64 {
     if alignment == 0 {
-        return Err(Error.new(ErrorKind.InvalidAlignment, String.from("alignment cannot be zero")))
+        raise Error.new(ErrorKind.InvalidAlignment, String.from("alignment cannot be zero"))
     }
     let rem = offset % alignment
     if rem == 0 {
-        return Ok(offset)
+        return offset
     }
-    checkedAddU64(offset, alignment - rem)
+    checkedAddU64(offset, alignment - rem)?
 }
 
 internal trait ByteSource {
-    func readExact(&mut self, dst: &mut [uint8]) -> Result<()>
-    func skipBytes(&mut self, n: uint64) -> Result<()>
+    func readExact(&mut self, dst: &mut [uint8]) raises Error
+    func skipBytes(&mut self, n: uint64) raises Error
     func pos(&self) -> uint64
     func remaining(&self) -> uint64
     func totalLen(&self) -> uint64
@@ -328,17 +328,17 @@ implement<a> SliceSource<a> {
 }
 
 implement<a> ByteSource for SliceSource<a> {
-    func readExact(&mut self, dst: &mut [uint8]) -> Result<()> {
+    func readExact(&mut self, dst: &mut [uint8]) raises Error {
         let need = dst.len()
         if need > self.bytes.len() - self.offset {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.UnexpectedEof,
                 format(
                     "unexpected EOF at byte {}: needed {need} bytes, only {} remaining",
                     self.offset,
                     self.bytes.len() - self.offset,
                 ),
-            ))
+            )
         }
         var i: uint = 0
         while i < need {
@@ -346,19 +346,17 @@ implement<a> ByteSource for SliceSource<a> {
             i += 1
         }
         self.offset += need
-        Ok(())
     }
 
-    func skipBytes(&mut self, n: uint64) -> Result<()> {
+    func skipBytes(&mut self, n: uint64) raises Error {
         let rem = (self.bytes.len() - self.offset) as uint64
         if n > rem {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.UnexpectedEof,
                 format("unexpected EOF skipping {n} bytes at offset {} ({rem} remaining)", self.offset),
-            ))
+            )
         }
         self.offset += n as uint
-        Ok(())
     }
 
     func pos(&self) -> uint64 { self.offset as uint64 }
@@ -379,44 +377,39 @@ implement<R: BlockingReader> ReaderSource<R> {
 }
 
 implement<R: BlockingReader> ByteSource for ReaderSource<R> {
-    func readExact(&mut self, dst: &mut [uint8]) -> Result<()> {
+    func readExact(&mut self, dst: &mut [uint8]) raises Error {
         let need = dst.len() as uint64
         if need > self.total - self.offset {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.UnexpectedEof,
                 format(
                     "unexpected EOF at byte {}: needed {need} bytes, only {} remaining",
                     self.offset,
                     self.total - self.offset,
                 ),
-            ))
+            )
         }
         var filled: uint = 0
         while filled < dst.len() {
-            match self.reader.readBlocking(&mut dst[filled..]) {
-                Ok(0) => {
-                    return Err(Error.new(
-                        ErrorKind.UnexpectedEof,
-                        format("unexpected EOF after reading {filled} of {} bytes", dst.len()),
-                    ))
-                }
-                Ok(n) => {
-                    filled += n
-                    self.offset += n as uint64
-                }
-                Err(e) => return Err(Error.fromIo(e))
+            let n = self.reader.readBlocking(&mut dst[filled..])?
+            if n == 0 {
+                raise Error.new(
+                    ErrorKind.UnexpectedEof,
+                    format("unexpected EOF after reading {filled} of {} bytes", dst.len()),
+                )
             }
+            filled += n
+            self.offset += n as uint64
         }
-        Ok(())
     }
 
-    func skipBytes(&mut self, n: uint64) -> Result<()> {
+    func skipBytes(&mut self, n: uint64) raises Error {
         let rem = self.total - self.offset
         if n > rem {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.UnexpectedEof,
                 format("unexpected EOF skipping {n} bytes at offset {} ({rem} remaining)", self.offset),
-            ))
+            )
         }
         var left = n
         var scratch: [uint8; 4096] = [0; 4096]
@@ -425,7 +418,6 @@ implement<R: BlockingReader> ByteSource for ReaderSource<R> {
             self.readExact(&mut scratch[..chunk])?
             left -= chunk as uint64
         }
-        Ok(())
     }
 
     func pos(&self) -> uint64 { self.offset }
@@ -433,98 +425,99 @@ implement<R: BlockingReader> ByteSource for ReaderSource<R> {
     func totalLen(&self) -> uint64 { self.total }
 }
 
-internal func readU8<S: ByteSource>(src: &mut S) -> Result<uint8> {
+internal func readU8<S: ByteSource>(src: &mut S) raises Error -> uint8 {
     var b: [uint8; 1] = [0; 1]
     src.readExact(&mut b[..])?
-    Ok(b[0])
+    b[0]
 }
 
-internal func readI8<S: ByteSource>(src: &mut S) -> Result<int8> {
+internal func readI8<S: ByteSource>(src: &mut S) raises Error -> int8 {
     var b: [uint8; 1] = [0; 1]
     src.readExact(&mut b[..])?
-    Ok(int8.fromLeBytes(b))
+    int8.fromLeBytes(b)
 }
 
-internal func readU16<S: ByteSource>(src: &mut S) -> Result<uint16> {
+internal func readU16<S: ByteSource>(src: &mut S) raises Error -> uint16 {
     var b: [uint8; 2] = [0; 2]
     src.readExact(&mut b[..])?
-    Ok(uint16.fromLeBytes(b))
+    uint16.fromLeBytes(b)
 }
 
-internal func readI16<S: ByteSource>(src: &mut S) -> Result<int16> {
+internal func readI16<S: ByteSource>(src: &mut S) raises Error -> int16 {
     var b: [uint8; 2] = [0; 2]
     src.readExact(&mut b[..])?
-    Ok(int16.fromLeBytes(b))
+    int16.fromLeBytes(b)
 }
 
-internal func readU32<S: ByteSource>(src: &mut S) -> Result<uint32> {
+internal func readU32<S: ByteSource>(src: &mut S) raises Error -> uint32 {
     var b: [uint8; 4] = [0; 4]
     src.readExact(&mut b[..])?
-    Ok(uint32.fromLeBytes(b))
+    uint32.fromLeBytes(b)
 }
 
-internal func readI32<S: ByteSource>(src: &mut S) -> Result<int32> {
+internal func readI32<S: ByteSource>(src: &mut S) raises Error -> int32 {
     var b: [uint8; 4] = [0; 4]
     src.readExact(&mut b[..])?
-    Ok(int32.fromLeBytes(b))
+    int32.fromLeBytes(b)
 }
 
-internal func readU64<S: ByteSource>(src: &mut S) -> Result<uint64> {
+internal func readU64<S: ByteSource>(src: &mut S) raises Error -> uint64 {
     var b: [uint8; 8] = [0; 8]
     src.readExact(&mut b[..])?
-    Ok(uint64.fromLeBytes(b))
+    uint64.fromLeBytes(b)
 }
 
-internal func readI64<S: ByteSource>(src: &mut S) -> Result<int64> {
+internal func readI64<S: ByteSource>(src: &mut S) raises Error -> int64 {
     var b: [uint8; 8] = [0; 8]
     src.readExact(&mut b[..])?
-    Ok(int64.fromLeBytes(b))
+    int64.fromLeBytes(b)
 }
 
-internal func readF32<S: ByteSource>(src: &mut S) -> Result<float32> {
+internal func readF32<S: ByteSource>(src: &mut S) raises Error -> float32 {
     var b: [uint8; 4] = [0; 4]
     src.readExact(&mut b[..])?
-    Ok(float32.fromLeBytes(b))
+    float32.fromLeBytes(b)
 }
 
-internal func readF64<S: ByteSource>(src: &mut S) -> Result<float64> {
+internal func readF64<S: ByteSource>(src: &mut S) raises Error -> float64 {
     var b: [uint8; 8] = [0; 8]
     src.readExact(&mut b[..])?
-    Ok(float64.fromLeBytes(b))
+    float64.fromLeBytes(b)
 }
 
-internal func readBool<S: ByteSource>(src: &mut S) -> Result<bool> {
+internal func readBool<S: ByteSource>(src: &mut S) raises Error -> bool {
     let v = readU8(src)?
     if v == 0 {
-        Ok(false)
+        false
     } else if v == 1 {
-        Ok(true)
+        true
     } else {
-        Err(Error.new(ErrorKind.InvalidBool, format("invalid GGUF bool byte {v} (expected 0 or 1)")))
+        raise Error.new(ErrorKind.InvalidBool, format("invalid GGUF bool byte {v} (expected 0 or 1)"))
     }
 }
 
-internal func readGgufString<S: ByteSource>(src: &mut S, maxLen: uint64) -> Result<string> {
+internal func readGgufString<S: ByteSource>(src: &mut S, maxLen: uint64) raises Error -> string {
     let len = readU64(src)?
     if len > maxLen {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("string length {len} exceeds limit {maxLen}"),
-        ))
+        )
     }
     if len > src.remaining() {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnexpectedEof,
             format("string length {len} exceeds remaining {} bytes", src.remaining()),
-        ))
+        )
     }
     var buf = vec[0 as uint8; len as uint]
     if len > 0 {
         src.readExact(buf.asMutSlice())?
     }
-    match String.fromUtf8(buf) {
-        Ok(s) => Ok(s)
-        Err(_) => Err(Error.new(ErrorKind.InvalidUtf8, String.from("invalid UTF-8 in GGUF string")))
+    try {
+        String.fromUtf8(buf)?
+    } except {
+        raise Error.new(ErrorKind.InvalidUtf8, String.from("invalid UTF-8 in GGUF string"))
     }
 }
 
@@ -534,25 +527,25 @@ internal func skipArrayElements<S: ByteSource>(
     len: uint64,
     opts: &ParseOptions,
     depth: uint,
-) -> Result<()> {
+) raises Error {
     if depth > opts.maxArrayDepth {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("array nesting depth exceeds limit {}", opts.maxArrayDepth),
-        ))
+        )
     }
     if len > opts.maxArrayLen {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("array length {len} exceeds limit {}", opts.maxArrayLen),
-        ))
+        )
     }
     let minBytes = checkedMulU64(len, elemType.minEncodedBytes())?
     if minBytes > src.remaining() {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnexpectedEof,
             format("array of {len} elements needs at least {minBytes} bytes, only {} remaining", src.remaining()),
-        ))
+        )
     }
     match elemType.scalarSize() {
         Some(sz) => {
@@ -562,10 +555,10 @@ internal func skipArrayElements<S: ByteSource>(
                     let _ = readBool(src)?
                     i += 1
                 }
-                return Ok(())
+                return
             }
             let total = checkedMulU64(len, sz)?
-            src.skipBytes(total)
+            src.skipBytes(total)?
         }
         None => match elemType {
             ValueType.String => {
@@ -573,15 +566,14 @@ internal func skipArrayElements<S: ByteSource>(
                 while i < len {
                     let slen = readU64(src)?
                     if slen > opts.maxStringBytes {
-                        return Err(Error.new(
+                        raise Error.new(
                             ErrorKind.LimitExceeded,
                             format("string length {slen} exceeds limit {}", opts.maxStringBytes),
-                        ))
+                        )
                     }
                     src.skipBytes(slen)?
                     i += 1
                 }
-                Ok(())
             }
             ValueType.Array => {
                 var i: uint64 = 0
@@ -591,9 +583,8 @@ internal func skipArrayElements<S: ByteSource>(
                     skipArrayElements(src, innerType, innerLen, opts, depth + 1)?
                     i += 1
                 }
-                Ok(())
             }
-            _ => Ok(())
+            _ => {}
         }
     }
 }
@@ -604,98 +595,98 @@ internal func readArray<S: ByteSource>(
     len: uint64,
     opts: &ParseOptions,
     depth: uint,
-) -> Result<MetaArray> {
+) raises Error -> MetaArray {
     if depth > opts.maxArrayDepth {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("array nesting depth exceeds limit {}", opts.maxArrayDepth),
-        ))
+        )
     }
     if len > opts.maxArrayLen {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("array length {len} exceeds limit {}", opts.maxArrayLen),
-        ))
+        )
     }
     let minBytes = checkedMulU64(len, elemType.minEncodedBytes())?
     if minBytes > src.remaining() {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnexpectedEof,
             format("array of {len} elements needs at least {minBytes} bytes, only {} remaining", src.remaining()),
-        ))
+        )
     }
     let count = len as uint
     match elemType {
         ValueType.Uint8 => {
             var v = vec[0 as uint8; count]
             if count > 0 { src.readExact(v.asMutSlice())? }
-            Ok(MetaArray.Uint8(v))
+            MetaArray.Uint8(v)
         }
         ValueType.Int8 => {
             var v: Vec<int8> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readI8(src)?); i += 1 }
-            Ok(MetaArray.Int8(v))
+            MetaArray.Int8(v)
         }
         ValueType.Uint16 => {
             var v: Vec<uint16> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readU16(src)?); i += 1 }
-            Ok(MetaArray.Uint16(v))
+            MetaArray.Uint16(v)
         }
         ValueType.Int16 => {
             var v: Vec<int16> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readI16(src)?); i += 1 }
-            Ok(MetaArray.Int16(v))
+            MetaArray.Int16(v)
         }
         ValueType.Uint32 => {
             var v: Vec<uint32> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readU32(src)?); i += 1 }
-            Ok(MetaArray.Uint32(v))
+            MetaArray.Uint32(v)
         }
         ValueType.Int32 => {
             var v: Vec<int32> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readI32(src)?); i += 1 }
-            Ok(MetaArray.Int32(v))
+            MetaArray.Int32(v)
         }
         ValueType.Float32 => {
             var v: Vec<float32> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readF32(src)?); i += 1 }
-            Ok(MetaArray.Float32(v))
+            MetaArray.Float32(v)
         }
         ValueType.Bool => {
             var v: Vec<bool> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readBool(src)?); i += 1 }
-            Ok(MetaArray.Bool(v))
+            MetaArray.Bool(v)
         }
         ValueType.String => {
             var v: Vec<string> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readGgufString(src, opts.maxStringBytes)?); i += 1 }
-            Ok(MetaArray.String(v))
+            MetaArray.String(v)
         }
         ValueType.Uint64 => {
             var v: Vec<uint64> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readU64(src)?); i += 1 }
-            Ok(MetaArray.Uint64(v))
+            MetaArray.Uint64(v)
         }
         ValueType.Int64 => {
             var v: Vec<int64> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readI64(src)?); i += 1 }
-            Ok(MetaArray.Int64(v))
+            MetaArray.Int64(v)
         }
         ValueType.Float64 => {
             var v: Vec<float64> = Vec.withCapacity(count)
             var i: uint = 0
             while i < count { v.push(readF64(src)?); i += 1 }
-            Ok(MetaArray.Float64(v))
+            MetaArray.Float64(v)
         }
         ValueType.Array => {
             var v: Vec<MetaArray> = Vec.withCapacity(count)
@@ -706,7 +697,7 @@ internal func readArray<S: ByteSource>(
                 v.push(readArray(src, innerType, innerLen, opts, depth + 1)?)
                 i += 1
             }
-            Ok(MetaArray.Nested(v))
+            MetaArray.Nested(v)
         }
     }
 }
@@ -715,41 +706,41 @@ internal func readMetaValue<S: ByteSource>(
     src: &mut S,
     vtype: ValueType,
     opts: &ParseOptions,
-) -> Result<MetaValue> {
+) raises Error -> MetaValue {
     match vtype {
-        ValueType.Uint8 => Ok(MetaValue.Uint8(readU8(src)?))
-        ValueType.Int8 => Ok(MetaValue.Int8(readI8(src)?))
-        ValueType.Uint16 => Ok(MetaValue.Uint16(readU16(src)?))
-        ValueType.Int16 => Ok(MetaValue.Int16(readI16(src)?))
-        ValueType.Uint32 => Ok(MetaValue.Uint32(readU32(src)?))
-        ValueType.Int32 => Ok(MetaValue.Int32(readI32(src)?))
-        ValueType.Float32 => Ok(MetaValue.Float32(readF32(src)?))
-        ValueType.Bool => Ok(MetaValue.Bool(readBool(src)?))
-        ValueType.String => Ok(MetaValue.String(readGgufString(src, opts.maxStringBytes)?))
-        ValueType.Uint64 => Ok(MetaValue.Uint64(readU64(src)?))
-        ValueType.Int64 => Ok(MetaValue.Int64(readI64(src)?))
-        ValueType.Float64 => Ok(MetaValue.Float64(readF64(src)?))
+        ValueType.Uint8 => MetaValue.Uint8(readU8(src)?)
+        ValueType.Int8 => MetaValue.Int8(readI8(src)?)
+        ValueType.Uint16 => MetaValue.Uint16(readU16(src)?)
+        ValueType.Int16 => MetaValue.Int16(readI16(src)?)
+        ValueType.Uint32 => MetaValue.Uint32(readU32(src)?)
+        ValueType.Int32 => MetaValue.Int32(readI32(src)?)
+        ValueType.Float32 => MetaValue.Float32(readF32(src)?)
+        ValueType.Bool => MetaValue.Bool(readBool(src)?)
+        ValueType.String => MetaValue.String(readGgufString(src, opts.maxStringBytes)?)
+        ValueType.Uint64 => MetaValue.Uint64(readU64(src)?)
+        ValueType.Int64 => MetaValue.Int64(readI64(src)?)
+        ValueType.Float64 => MetaValue.Float64(readF64(src)?)
         ValueType.Array => {
             let elemType = ValueType.fromU32(readU32(src)?)?
             let len = readU64(src)?
             if let Some(threshold) = opts.skipArraysOver {
                 if len > threshold {
                     skipArrayElements(src, elemType, len, opts, 1)?
-                    return Ok(MetaValue.SkippedArray { elemType, len })
+                    return MetaValue.SkippedArray { elemType, len }
                 }
             }
             let arr = readArray(src, elemType, len, opts, 1)?
-            Ok(MetaValue.Array(arr))
+            MetaValue.Array(arr)
         }
     }
 }
 
-internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOptions) -> Result<Header> {
+internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOptions) raises Error -> Header {
     // 1. Magic ("GGUF")
     var magic: [uint8; 4] = [0; 4]
     src.readExact(&mut magic[..])?
     if magic[0] != 0x47 || magic[1] != 0x47 || magic[2] != 0x55 || magic[3] != 0x46 {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.InvalidMagic,
             format(
                 "invalid GGUF magic [{:02x}, {:02x}, {:02x}, {:02x}] (expected \"GGUF\")",
@@ -758,48 +749,48 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
                 magic[2],
                 magic[3],
             ),
-        ))
+        )
     }
 
     // 2. Version & endianness check
     let version = readU32(src)?
     if (version & 0x0000FFFF) == 0 && version != 0 {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnsupportedEndianness,
             format("unsupported big-endian GGUF file (raw version 0x{version:08x})"),
-        ))
+        )
     }
     if version != 2 && version != 3 {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnsupportedVersion,
             format("unsupported GGUF version {version} (supported: 2, 3)"),
-        ))
+        )
     }
 
     // 3. Counts
     let tensorCount = readU64(src)?
     let kvCount = readU64(src)?
     if kvCount > opts.maxMetadataKv {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("metadata KV count {kvCount} exceeds limit {}", opts.maxMetadataKv),
-        ))
+        )
     }
     if tensorCount > opts.maxTensorCount {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.LimitExceeded,
             format("tensor count {tensorCount} exceeds limit {}", opts.maxTensorCount),
-        ))
+        )
     }
     // Minimum bytes per KV is 13 (8 key len + 4 type + >=1 val); per tensor is 24.
     let minKvBytes = checkedMulU64(kvCount, 12)?
     let minTensorBytes = checkedMulU64(tensorCount, 24)?
     let minNeeded = checkedAddU64(minKvBytes, minTensorBytes)?
     if minNeeded > src.remaining() {
-        return Err(Error.new(
+        raise Error.new(
             ErrorKind.UnexpectedEof,
             format("header counts require at least {minNeeded} bytes, only {} remaining", src.remaining()),
-        ))
+        )
     }
 
     // 4. Metadata KVs
@@ -809,10 +800,10 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
     while ki < kvCount {
         let key = readGgufString(src, MAX_KEY_BYTES)?
         if key.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidUtf8, String.from("metadata key cannot be empty")))
+            raise Error.new(ErrorKind.InvalidUtf8, String.from("metadata key cannot be empty"))
         }
         if metadata.containsKey(key.asStr()) {
-            return Err(Error.new(ErrorKind.DuplicateKey, format("duplicate metadata key `{key}`")))
+            raise Error.new(ErrorKind.DuplicateKey, format("duplicate metadata key `{key}`"))
         }
         let vtype = ValueType.fromU32(readU32(src)?)?
         let val = readMetaValue(src, vtype, opts)?
@@ -827,18 +818,18 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
         match *av {
             MetaValue.Uint32(a) => {
                 if a == 0 || (a % 8) != 0 {
-                    return Err(Error.new(
+                    raise Error.new(
                         ErrorKind.InvalidAlignment,
                         format("invalid general.alignment {a} (must be non-zero multiple of 8)"),
-                    ))
+                    )
                 }
                 alignment = a
             }
             _ => {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.InvalidAlignment,
                     String.from("general.alignment must be a uint32"),
-                ))
+                )
             }
         }
     }
@@ -852,27 +843,27 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
     while ti < tensorCount {
         let name = readGgufString(src, opts.maxStringBytes)?
         if name.isEmpty() {
-            return Err(Error.new(ErrorKind.InvalidDimensions, String.from("tensor name cannot be empty")))
+            raise Error.new(ErrorKind.InvalidDimensions, String.from("tensor name cannot be empty"))
         }
         if tensors.containsKey(name.asStr()) {
-            return Err(Error.new(ErrorKind.DuplicateTensor, format("duplicate tensor `{name}`")))
+            raise Error.new(ErrorKind.DuplicateTensor, format("duplicate tensor `{name}`"))
         }
         let nDims = readU32(src)?
         if (nDims as uint) > MAX_DIMS {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.InvalidDimensions,
                 format("tensor `{name}` has {nDims} dimensions (maximum is {MAX_DIMS})"),
-            ))
+            )
         }
         var dims: Vec<uint64> = Vec.withCapacity(nDims as uint)
         var d: uint32 = 0
         while d < nDims {
             let dim = readU64(src)?
             if dim > MAX_DIM_SIZE {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.InvalidDimensions,
                     format("tensor `{name}` dimension {dim} exceeds int64.MAX"),
-                ))
+                )
             }
             dims.push(dim)
             d += 1
@@ -880,10 +871,10 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
         let ggmlType = GgmlType.fromU32(readU32(src)?)?
         let offset = readU64(src)?
         if offset % (alignment as uint64) != 0 {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.UnalignedOffset,
                 format("tensor `{name}` offset {offset} is not aligned to {alignment} bytes"),
-            ))
+            )
         }
         let nbytes = ggmlType.nbytes(dims.asSlice())?
         let end = checkedAddU64(offset, nbytes)?
@@ -909,10 +900,10 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
         headerEnd
     } else {
         if alignedStart > total {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.OffsetOutOfBounds,
                 format("aligned tensor data start {alignedStart} exceeds file size {total}"),
-            ))
+            )
         }
         alignedStart
     }
@@ -922,10 +913,10 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
     while si < spans.len() {
         let (_, end) = spans[si]
         if end > dataLen {
-            return Err(Error.new(
+            raise Error.new(
                 ErrorKind.OffsetOutOfBounds,
                 format("tensor end offset {end} exceeds tensor data section size {dataLen}"),
-            ))
+            )
         }
         si += 1
     }
@@ -933,7 +924,7 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
     // 8. Check no two non-empty tensor spans overlap
     validateNoOverlaps(&mut spans)?
 
-    Ok(Header {
+    Header {
         version,
         alignment,
         dataStart,
@@ -941,12 +932,12 @@ internal func parseHeaderFromSource<S: ByteSource>(src: &mut S, opts: &ParseOpti
         metadata,
         tensorOrder,
         tensors,
-    })
+    }
 }
 
-internal func validateNoOverlaps(spans: &mut Vec<(uint64, uint64)>) -> Result<()> {
+internal func validateNoOverlaps(spans: &mut Vec<(uint64, uint64)>) raises Error {
     if spans.len() <= 1 {
-        return Ok(())
+        return
     }
     // Sort by start offset ascending via simple heapsort/quicksort (O(n log n)).
     sortSpans(spans.asMutSlice())
@@ -957,17 +948,16 @@ internal func validateNoOverlaps(spans: &mut Vec<(uint64, uint64)>) -> Result<()
         let (s, e) = spans[i]
         if e > s {
             if hasPrev && s < prevEnd {
-                return Err(Error.new(
+                raise Error.new(
                     ErrorKind.OverlappingTensors,
                     format("overlapping tensor byte ranges: previous ends at {prevEnd}, next starts at {s}"),
-                ))
+                )
             }
             prevEnd = e
             hasPrev = true
         }
         i += 1
     }
-    Ok(())
 }
 
 internal func sortSpans(arr: &mut [(uint64, uint64)]) {

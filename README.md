@@ -28,7 +28,7 @@ vertex add gguf
 import "gguf"
 import { Checkpoint } from "gguf"
 
-func inspectModel(path: &string) -> gguf.Result<()> {
+func inspectModel(path: &string) raises gguf.Error {
     let ckpt = Checkpoint.openBlocking(path)?
     let h = ckpt.header()
 
@@ -39,7 +39,6 @@ func inspectModel(path: &string) -> gguf.Result<()> {
 
     let emb = ckpt.tensor("token_embd.weight")?
     println("token_embd: {} shape={:?} ({} bytes)", emb.ggmlType().asStr(), emb.shape(), emb.nbytes())
-    Ok(())
 }
 ```
 
@@ -63,18 +62,16 @@ Read only the header with `withSkipLargeArrays(true)` to avoid allocating 256k-e
 import "gguf"
 import { Gguf, ParseOptions } from "gguf"
 
-func quickInspect(path: &string) -> gguf.Result<()> {
+func quickInspect(path: &string) raises gguf.Error {
     let opts = ParseOptions.new().withSkipLargeArrays(true)
     let header = gguf.readFileHeaderWithBlocking(path, &opts)?
     println("gguf v{}, {} tensors, alignment={}", header.version(), header.len(), header.alignment())
-    Ok(())
 }
 
-func fromMemory(bytes: &[uint8]) -> gguf.Result<()> {
+func fromMemory(bytes: &[uint8]) raises gguf.Error {
     let g = Gguf.deserialize(bytes)?
     let norm = g.tensor("output_norm.weight")?
     println("output_norm: {} bytes", norm.nbytes())
-    Ok(())
 }
 ```
 
@@ -86,7 +83,7 @@ Serialize aligned GGUF v3 files atomically to disk, or split large models across
 import "gguf"
 import { GgmlType, TensorView, WriterBuilder, SplitOptions } from "gguf"
 
-func saveModel(embBytes: &[uint8], normBytes: &[uint8]) -> gguf.Result<()> {
+func saveModel(embBytes: &[uint8], normBytes: &[uint8]) raises gguf.Error {
     let emb = TensorView.new(GgmlType.Q4_K, &[4096, 32000], embBytes)?
     let norm = TensorView.new(GgmlType.F32, &[4096], normBytes)?
 
@@ -103,7 +100,6 @@ func saveModel(embBytes: &[uint8], normBytes: &[uint8]) -> gguf.Result<()> {
 
     let split = SplitOptions.new().withMaxShardSize(4 * 1024 * 1024 * 1024)
     let _paths = builder.writeSplitToDirBlocking("./out", "demo", &split)?
-    Ok(())
 }
 ```
 
